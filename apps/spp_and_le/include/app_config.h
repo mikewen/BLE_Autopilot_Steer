@@ -15,10 +15,11 @@
 
 #define CONFIG_DEBUG_LIB(x)         (x & LIB_DEBUG)
 
-//#define CONFIG_DEBUG_ENABLE
+#define CONFIG_DEBUG_ENABLE
 
-#define MMC5603 1
-#define GPS 1
+#define MMC5603     0
+#define GPS         0
+#define Torqeedo    1
 
 //#define TCFG_MEDIA_LIB_USE_MALLOC		    1
 #define TCFG_MEDIA_LIB_USE_MALLOC		    0

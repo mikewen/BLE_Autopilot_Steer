@@ -9,34 +9,17 @@
  *    ae02  NOTIFY                   MCU → Android  command echo  (5 bytes)
  *    ae10  READ | WRITE             Android reads status / writes mode change
  *
- *  ── ae03 / ae02 Packet Format (5 bytes) ────────────────────────────────────
- *
- *    Byte 0  CMD
- *              CMD_ESC_PWM  (0x01)  ESC pulse-width command
- *              CMD_BLDC_DUTY(0x02)  BLDC duty-cycle command
- *              CMD_STOP     (0xFF)  Stop both motors immediately
- *
- *    Bytes 1-2  port_value      little-endian uint16
- *    Bytes 3-4  starboard_value little-endian uint16
- *
- *    For CMD_ESC_PWM:   values are µs  (1000 = stop, 2000 = full throttle)
- *    For CMD_BLDC_DUTY: values are 0–10000 (0 = stop, 10000 = 100%, default = 500)
- *    For CMD_STOP:      values are ignored
- *
- *  ── ae10 WRITE (1 byte) — runtime mode switch ───────────────────────────────
- *    0x01  → switch to ESC  mode
- *    0x02  → switch to BLDC mode
+ *  ── ae03 / ae02 Packet Format (3 bytes) ────────────────────────────────────
  *
  *  ── ae10 READ response (ASCII) ──────────────────────────────────────────────
  *    "M<mode>A<vbat_mv>T<uptime_min>"
  *    e.g. "M1A3712T5"   M1 = ESC mode, M2 = BLDC mode
  *
  *  ── Hardware ────────────────────────────────────────────────────────────────
- *    PORT      IO_PORT_DM  JL_TIMER3
- *    STARBOARD IO_PORT_DP  JL_TIMER2
+ *    PORT      IO_PORTA_00
+ *    STARBOARD IO_PORTB_07
  *
  *  ── Safety ──────────────────────────────────────────────────────────────────
- *    Watchdog: motors stop if no command received within WATCHDOG_TIMEOUT_MS
  ******************************************************************************/
 
 #include "system/app_core.h"
@@ -101,6 +84,23 @@ typedef struct {
 /*******************************************************************************
  * Static state
  ******************************************************************************/
+#if Torqeedo
+static const uart_bus_t *g_uart = NULL;
+void ble_trans_init(const uart_bus_t *uart){
+    g_uart = uart;
+}
+
+static void uart_write(const char *str, int len){
+    if (g_uart && str && len > 0) {
+        g_uart->write((const uint8_t *)str, len);
+    }
+}
+static void uart_write_str(const char *str){
+    if (g_uart && str) {
+        uart_write(str, strlen(str));
+    }
+}
+#endif // Torqeedo
 
 static u16           trans_con_handle       = 0;
 static adv_cfg_t     trans_server_adv_config;
@@ -231,6 +231,8 @@ static int parse_motor_cmd(const u8 *buf, u16 buf_size, motor_cmd_t *out)
 void stopMotor(){
     gpio_direction_output(IO_PORTA_00,0);
     gpio_direction_output(IO_PORTB_07,0);
+    gpio_set_pull_up(IO_PORTA_00, 0);gpio_set_pull_down(IO_PORTA_00, 1);
+    gpio_set_pull_up(IO_PORTB_07, 0);gpio_set_pull_down(IO_PORTB_07, 1);
 }
 
 //Parse a 3-byte ae03 command buffer and drive motor
@@ -244,9 +246,13 @@ static int parse_motor_cmd(const u8 *buf, u16 buf_size, motor_cmd_t *out){
     out->steer_value = buf[2];
 
     if(buf[1]=='L'){
+        gpio_set_pull_up(IO_PORTA_00, 1);gpio_set_pull_down(IO_PORTA_00, 0);
+        gpio_set_pull_up(IO_PORTB_07, 0);gpio_set_pull_down(IO_PORTB_07, 1);
         gpio_direction_output(IO_PORTA_00,1);
         gpio_direction_output(IO_PORTB_07,0);
     }else if (buf[1]=='R'){
+        gpio_set_pull_up(IO_PORTA_00, 0);gpio_set_pull_down(IO_PORTA_00, 1);
+        gpio_set_pull_up(IO_PORTB_07, 1);gpio_set_pull_down(IO_PORTB_07, 0);
         gpio_direction_output(IO_PORTA_00,0);
         gpio_direction_output(IO_PORTB_07,1);
     }
@@ -388,8 +394,9 @@ static int trans_att_write_callback(
 
     /* ── ae03: motor command ─────────────────────────────────────────────── */
     case ATT_CHARACTERISTIC_ae03_01_VALUE_HANDLE: {
-        motor_cmd_t cmd;
+        //printf("Steer\n");
 
+        motor_cmd_t cmd;
         if (parse_motor_cmd(buffer, buffer_size, &cmd) != 0) {
             break;  // malformed packet — ignore
         }
@@ -406,6 +413,11 @@ static int trans_att_write_callback(
 
     /* ── ae10: runtime mode switch ───────────────────────────────────────── */
     case ATT_CHARACTERISTIC_ae10_01_VALUE_HANDLE: {
+#if Torqeedo
+        uart_write((const char *)buffer, buffer_size);
+        break;
+#endif
+        /*
         if (buffer_size < 1) break;
 
         motor_cmd_t cmd;
@@ -413,6 +425,7 @@ static int trans_att_write_callback(
         if (parse_motor_cmd(buffer, buffer_size, &cmd) != 0) {
             break;  // malformed packet — ignore
         }
+        */
         /*
         u8 requested_mode = buffer[0];
 

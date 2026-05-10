@@ -209,7 +209,7 @@ void parse_to_gps_pkt(const char *s) {
                     case 4:
                         if (*d == 'S') temp_lat = -temp_lat;
                         pack_u32(&gps_pkt[5], (u32)temp_lat);
-                        //if (temp_lat != 0) printf("DEBUG Lat: %d\r\n", (int)temp_lat);
+                        if (temp_lat != 0) printf("DEBUG Lat: %d\r\n", (int)temp_lat);
                         break;
                     case 5: temp_lon = parse_numeric_signed(d, 4); break;
                     case 6:
@@ -254,8 +254,8 @@ static void my_uart_rx_callback(void *bus, u32 status){
 static uint8_t rx_buffer[512];   // must be 2^n (e.g., 64, 128, 256...)
 
 struct uart_platform_data_t uart_cfg = {
-    //.tx_pin       = IO_PORTA_01 ,
-    .tx_pin       = NO_CONFIG_PORT ,
+    .tx_pin       = IO_PORTA_01 ,
+    //.tx_pin       = NO_CONFIG_PORT ,
     .rx_pin       = IO_PORTA_02 ,
     .rx_cbuf      = rx_buffer,
     .rx_cbuf_size = sizeof(rx_buffer),
@@ -281,6 +281,7 @@ static void uart_rx_task(void *p_arg) {
             if (byte == '$') {
                 g_buf_idx = 0;
                 capture = true;
+                //printf("Start of frame detected\n");
             }
 
             if (capture && g_buf_idx < sizeof(g_nmea_buf) - 1) {
@@ -482,12 +483,87 @@ static void sensor_timer_cb(void *priv)
 
 #endif
 
+#if Torqeedo
+/*
+UT_Semaphore rx_semaphore0;
+static uint8_t rx_buffer0[32];
+
+static void uart0_rx_callback(void *bus, u32 status){
+    if (status == UT_RX) {
+        UT_OSSemPost(&rx_semaphore0);
+    }
+}
+
+static void uart0_rx_task(void *p_arg) {
+    //uart_bus_t *bus = (uart_bus_t *)p_arg;
+    //u8 byte;
+}
+
+// UART0
+struct uart_platform_data_t uart0_cfg = {
+    .tx_pin       = IO_PORT_DP,
+    //.rx_pin       = IO_PORT_DM,
+    .rx_pin       = NO_CONFIG_PORT,
+
+    .rx_cbuf      = rx_buffer0,
+    .rx_cbuf_size = sizeof(rx_buffer0),
+
+    .frame_length = 16,
+    .rx_timeout   = 10,
+
+    .isr_cbfun    = uart0_rx_callback,
+    .argv         = NULL,
+
+    .is_9bit      = 0,
+    .baud         = 19200,
+};
+*/
+
+// TX only UART for now
+
+struct uart_platform_data_t uart0_cfg = {
+    .tx_pin       = IO_PORT_DP,
+    .rx_pin       = NO_CONFIG_PORT,
+
+    .rx_cbuf      = NULL,
+    .rx_cbuf_size = 0,
+
+    .frame_length = 0,
+    .rx_timeout   = 0,
+
+    .isr_cbfun    = NULL,
+    .argv         = NULL,
+
+    .is_9bit      = 0,
+    .baud         = 19200,
+};
+
+#endif
 
 void app_main()
 {
+    gpio_set_pull_up(IO_PORTA_00, 0);gpio_set_pull_down(IO_PORTA_00, 1);
+    gpio_set_pull_up(IO_PORTB_07, 0);gpio_set_pull_down(IO_PORTB_07, 1);
 
 //#if GPS
     clk_set("sys",96*1000000);
+
+#if Torqeedo
+    //UT_OSSemCreate(&rx_semaphore0, 0);
+    /*
+    os_task_create(
+        uart0_rx_task,
+        (void *)uart0_bus,
+        5,
+        64,
+        0,
+        "uart0_rx"
+    );
+    */
+    //uart0_bus->write("UART0\r\n",7);
+    const uart_bus_t *uart0_bus = uart_dev_open(&uart0_cfg);
+    ble_trans_init(uart0_bus);
+#endif // Torqeedo
 
 #if GPS
     UT_OSSemCreate(&rx_semaphore, 0);
@@ -500,8 +576,11 @@ void app_main()
         0,                      // queue size (0 if not used)
         "uart_rx"               // task name (for debugging)
     );
-    //uart_bus->write("UART0\r\n",7);   //Write something to make sure works.
+    //uart_bus->write("UART1\r\n",7);   //Write something to make sure works.
+    //printf("UART0\n");
 #endif // GPS
+
+
 
 #if MMC5603
     void *timer_handle = NULL;
